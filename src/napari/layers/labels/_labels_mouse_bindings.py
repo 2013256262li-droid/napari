@@ -1,6 +1,12 @@
-from napari.layers.labels._labels_constants import Mode
+from napari.layers.labels._labels_constants import (
+    MAX_BRUSH_SIZE,
+    MIN_BRUSH_SIZE,
+    Mode,
+)
 from napari.layers.labels._labels_utils import mouse_event_to_labels_coordinate
 from napari.settings import get_settings
+from napari.utils.notifications import show_info
+from napari.utils.translations import trans
 
 BRUSH_SIZE_ON_MOUSE_MOVE_MODIFIERS_PARTS = ('Alt',)
 
@@ -83,13 +89,17 @@ class BrushSizeOnMouseMove:
     ----------
     min_brush_size : int
         The minimum brush size.
+    max_brush_size : int
+        The maximum brush size.
 
     """
 
-    def __init__(self, min_brush_size: int = 1):
+    def __init__(self, min_brush_size: int = MIN_BRUSH_SIZE, max_brush_size: int = MAX_BRUSH_SIZE):
         self.min_brush_size = min_brush_size
+        self.max_brush_size = max_brush_size
         self.init_pos = None
         self.init_brush_size = None
+        self._last_notified_size = None
 
     def __call__(self, layer, event):
         if all(
@@ -101,6 +111,7 @@ class BrushSizeOnMouseMove:
             if self.init_pos is None:
                 self.init_pos = pos
                 self.init_brush_size = layer.brush_size
+                self._last_notified_size = None
                 layer.cursor = 'circle_frozen'
             else:
                 brush_size_delta = round(
@@ -108,10 +119,34 @@ class BrushSizeOnMouseMove:
                 )
                 new_brush_size = self.init_brush_size + brush_size_delta
 
-                bounded_brush_size = max(new_brush_size, self.min_brush_size)
+                if new_brush_size < self.min_brush_size:
+                    bounded_brush_size = self.min_brush_size
+                    if self._last_notified_size != self.min_brush_size:
+                        show_info(
+                            trans._(
+                                'Brush size is already at minimum ({min_size}).',
+                                min_size=self.min_brush_size,
+                            )
+                        )
+                        self._last_notified_size = self.min_brush_size
+                elif new_brush_size > self.max_brush_size:
+                    bounded_brush_size = self.max_brush_size
+                    if self._last_notified_size != self.max_brush_size:
+                        show_info(
+                            trans._(
+                                'Brush size is already at maximum ({max_size}).',
+                                max_size=self.max_brush_size,
+                            )
+                        )
+                        self._last_notified_size = self.max_brush_size
+                else:
+                    bounded_brush_size = int(new_brush_size)
+                    self._last_notified_size = None
+
                 layer.brush_size = bounded_brush_size
         else:
             self.init_pos = None
+            self._last_notified_size = None
             if layer.cursor == 'circle_frozen':
                 layer.cursor = 'circle'
 

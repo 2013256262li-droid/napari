@@ -5,8 +5,16 @@ import pytest
 
 from napari.layers import Labels
 from napari.layers.labels import _labels_key_bindings
+from napari.layers.labels._labels_constants import (
+    BRUSH_SIZE_STEP,
+    MAX_BRUSH_SIZE,
+    MIN_BRUSH_SIZE,
+)
 from napari.layers.labels._labels_key_bindings import (
+    decrease_brush_size,
     decrease_label_id,
+    go_to_background_label,
+    increase_brush_size,
     increase_label_id,
     new_label,
     swap_selected_and_background_labels,
@@ -74,3 +82,113 @@ def test_label_overflow(monkeypatch):
     assert labels.selected_label == 1
     show_warning_mock.assert_called_once()
     show_warning_mock.call_args_list[0][0][0].startswith('The value 256')
+
+
+def test_go_to_background_label(labels_data_4d):
+    labels = Labels(labels_data_4d)
+    labels.selected_label = 5
+    go_to_background_label(labels)
+    assert labels.selected_label == labels.colormap.background_value
+
+
+def test_go_to_background_label_already_there(monkeypatch):
+    show_info_mock = Mock()
+    monkeypatch.setattr(
+        _labels_key_bindings, 'show_info', show_info_mock
+    )
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+    labels.selected_label = labels.colormap.background_value
+    go_to_background_label(labels)
+    assert labels.selected_label == labels.colormap.background_value
+    show_info_mock.assert_called_once()
+
+
+def test_brush_size_bounds(monkeypatch):
+    show_info_mock = Mock()
+    monkeypatch.setattr(
+        _labels_key_bindings, 'show_info', show_info_mock
+    )
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    labels.brush_size = 10
+    decrease_brush_size(labels)
+    assert labels.brush_size == 10 - BRUSH_SIZE_STEP
+    show_info_mock.assert_not_called()
+
+    labels.brush_size = MIN_BRUSH_SIZE
+    decrease_brush_size(labels)
+    assert labels.brush_size == MIN_BRUSH_SIZE
+    show_info_mock.assert_called_once()
+    show_info_mock.reset_mock()
+
+    labels.brush_size = MAX_BRUSH_SIZE - 1
+    increase_brush_size(labels)
+    assert labels.brush_size == MAX_BRUSH_SIZE
+    show_info_mock.assert_not_called()
+
+    labels.brush_size = MAX_BRUSH_SIZE
+    increase_brush_size(labels)
+    assert labels.brush_size == MAX_BRUSH_SIZE
+    show_info_mock.assert_called_once()
+
+
+def test_selected_label_color_sync(labels_data_4d):
+    labels = Labels(labels_data_4d)
+
+    labels.selected_label = 1
+    color_1 = labels._selected_color
+    assert color_1 is not None
+
+    labels.selected_label = labels.colormap.background_value
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 1
+
+    swap_selected_and_background_labels(labels)
+    assert labels.selected_label == 1
+    assert labels._selected_color == color_1
+    assert labels._prev_selected_label is None
+
+    go_to_background_label(labels)
+    assert labels.selected_label == labels.colormap.background_value
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 1
+
+
+def test_new_label_color_sync(labels_data_4d):
+    labels = Labels(labels_data_4d)
+
+    labels.selected_label = 1
+    color_1 = labels._selected_color
+    assert color_1 is not None
+
+    new_label(labels)
+    assert labels.selected_label == 4
+    assert labels._selected_color is not None
+    assert labels._selected_color != color_1
+
+    go_to_background_label(labels)
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 4
+
+
+def test_decrease_increase_label_id_color_sync(labels_data_4d):
+    labels = Labels(labels_data_4d)
+
+    labels.selected_label = 2
+    color_2 = labels._selected_color
+    assert color_2 is not None
+
+    decrease_label_id(labels)
+    assert labels.selected_label == 1
+    assert labels._selected_color is not None
+    assert labels._selected_color != color_2
+
+    increase_label_id(labels)
+    assert labels.selected_label == 2
+    assert labels._selected_color == color_2
+
+
+def test_brush_size_constants():
+    assert MIN_BRUSH_SIZE == 1
+    assert MAX_BRUSH_SIZE == 100
+    assert BRUSH_SIZE_STEP == 1
