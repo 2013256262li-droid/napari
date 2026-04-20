@@ -1,9 +1,12 @@
 import numpy as np
 import pytest
+from qtpy.QtCore import Qt
 
 from napari._qt.layer_controls.qt_labels_controls import QtLabelsControls
 from napari.layers import Labels
 from napari.layers.labels._labels_constants import (
+    MAX_BRUSH_SIZE,
+    MIN_BRUSH_SIZE,
     IsoCategoricalGradientMode,
     LabelsRendering,
 )
@@ -215,3 +218,221 @@ def test_iso_gradient_mode_with_rendering(make_labels_controls):
     assert not qtctrl._render_control.iso_gradient_combobox.isEnabled()
     layer.rendering = LabelsRendering.ISO_CATEGORICAL
     assert qtctrl._render_control.iso_gradient_combobox.isEnabled()
+
+
+def test_new_label_button_updates_color_preview(make_labels_controls, qtbot):
+    """Test that clicking new label button updates the color preview."""
+    layer, qtctrl = make_labels_controls(colormap=_COLOR)
+    color_box = qtctrl._label_control.colorbox
+
+    layer.selected_label = 1
+    color_box.paintEvent(None)
+    initial_color = color_box.color
+    assert initial_color is not None
+    assert layer._selected_color is not None
+    np.testing.assert_equal(
+        initial_color,
+        np.round(np.asarray(layer._selected_color) * 255),
+    )
+
+    qtbot.mouseClick(qtctrl._label_control.new_label_button, Qt.MouseButton.LeftButton)
+
+    assert layer.selected_label == 5
+    color_box.paintEvent(None)
+    new_color = color_box.color
+    assert new_color is not None
+    assert new_color != initial_color
+    np.testing.assert_equal(
+        new_color,
+        np.round(np.asarray(layer._selected_color) * 255),
+    )
+
+
+def test_go_to_background_button_updates_color_preview(make_labels_controls, qtbot):
+    """Test that clicking go to background button updates the color preview to checkerboard."""
+    layer, qtctrl = make_labels_controls(colormap=_COLOR)
+    color_box = qtctrl._label_control.colorbox
+
+    layer.selected_label = 2
+    color_box.paintEvent(None)
+    assert color_box.color is not None
+    assert layer._selected_color is not None
+
+    qtbot.mouseClick(qtctrl._label_control.go_to_background_button, Qt.MouseButton.LeftButton)
+
+    assert layer.selected_label == layer.colormap.background_value
+    assert layer._selected_color is None
+    color_box.paintEvent(None)
+    assert color_box.color is None
+
+
+def test_label_selector_spinbox_syncs_with_color_preview(make_labels_controls):
+    """Test that changing label via spinbox syncs with color preview."""
+    layer, qtctrl = make_labels_controls(colormap=_COLOR)
+    color_box = qtctrl._label_control.colorbox
+    spinbox = qtctrl._label_control.selection_spinbox
+
+    layer.selected_label = 3
+    color_box.paintEvent(None)
+    color_3 = color_box.color
+    assert color_3 is not None
+    np.testing.assert_equal(
+        color_3,
+        np.round(np.asarray(layer._selected_color) * 255),
+    )
+
+    spinbox.setValue(1)
+    assert layer.selected_label == 1
+    color_box.paintEvent(None)
+    color_1 = color_box.color
+    assert color_1 is not None
+    assert color_1 != color_3
+    np.testing.assert_equal(
+        color_1,
+        np.round(np.asarray(layer._selected_color) * 255),
+    )
+
+    spinbox.setValue(0)
+    assert layer.selected_label == layer.colormap.background_value
+    assert layer._selected_color is None
+    color_box.paintEvent(None)
+    assert color_box.color is None
+
+
+def test_brush_size_slider_bounds(make_labels_controls):
+    """Test that brush size slider respects the unified bounds."""
+    layer, qtctrl = make_labels_controls()
+    slider = qtctrl._brush_size_slider_control.brush_size_slider
+
+    assert slider.minimum() == MIN_BRUSH_SIZE
+    assert slider.maximum() == MAX_BRUSH_SIZE
+    assert slider.singleStep() == 1
+
+    slider.setValue(50)
+    assert layer.brush_size == 50
+
+    slider.setValue(MIN_BRUSH_SIZE)
+    assert layer.brush_size == MIN_BRUSH_SIZE
+
+    slider.setValue(MAX_BRUSH_SIZE)
+    assert layer.brush_size == MAX_BRUSH_SIZE
+
+    layer.brush_size = 0
+    assert layer.brush_size == MIN_BRUSH_SIZE
+    assert slider.value() == MIN_BRUSH_SIZE
+
+    layer.brush_size = MAX_BRUSH_SIZE + 100
+    assert layer.brush_size == MAX_BRUSH_SIZE
+    assert slider.value() == MAX_BRUSH_SIZE
+
+
+def test_brush_size_setter_idempotent_via_ui(make_labels_controls):
+    """Test that setting same brush size via UI does not trigger redundant events."""
+    layer, qtctrl = make_labels_controls()
+    slider = qtctrl._brush_size_slider_control.brush_size_slider
+
+    event_count = [0]
+    def count_event():
+        event_count[0] += 1
+    layer.events.brush_size.connect(count_event)
+
+    slider.setValue(30)
+    assert event_count[0] == 1
+    assert layer.brush_size == 30
+
+    slider.setValue(30)
+    assert event_count[0] == 1
+
+    slider.setValue(MIN_BRUSH_SIZE)
+    assert event_count[0] == 2
+    assert layer.brush_size == MIN_BRUSH_SIZE
+
+    layer.brush_size = MIN_BRUSH_SIZE - 10
+    assert event_count[0] == 2
+    assert layer.brush_size == MIN_BRUSH_SIZE
+
+    slider.setValue(MAX_BRUSH_SIZE)
+    assert event_count[0] == 3
+    assert layer.brush_size == MAX_BRUSH_SIZE
+
+    layer.brush_size = MAX_BRUSH_SIZE + 10
+    assert event_count[0] == 3
+    assert layer.brush_size == MAX_BRUSH_SIZE
+
+
+def test_all_label_modification_paths_sync_color_preview(make_labels_controls, qtbot):
+    """Test that all label modification paths sync with color preview."""
+    layer, qtctrl = make_labels_controls(colormap=_COLOR)
+    color_box = qtctrl._label_control.colorbox
+    spinbox = qtctrl._label_control.selection_spinbox
+
+    captured_states = []
+    def on_selected_label_change():
+        color_box.paintEvent(None)
+        captured_states.append({
+            'selected_label': layer.selected_label,
+            'selected_color': layer._selected_color,
+            'colorbox_color': color_box.color,
+        })
+    layer.events.selected_label.connect(on_selected_label_change)
+
+    layer.selected_label = 1
+    assert len(captured_states) == 1
+    assert captured_states[-1]['selected_label'] == 1
+    assert captured_states[-1]['selected_color'] is not None
+    assert captured_states[-1]['colorbox_color'] is not None
+    np.testing.assert_equal(
+        captured_states[-1]['colorbox_color'],
+        np.round(np.asarray(captured_states[-1]['selected_color']) * 255),
+    )
+
+    spinbox.setValue(2)
+    assert len(captured_states) == 2
+    assert captured_states[-1]['selected_label'] == 2
+    assert captured_states[-1]['selected_color'] is not None
+    assert captured_states[-1]['colorbox_color'] is not None
+
+    qtbot.mouseClick(qtctrl._label_control.go_to_background_button, Qt.MouseButton.LeftButton)
+    assert len(captured_states) == 3
+    assert captured_states[-1]['selected_label'] == layer.colormap.background_value
+    assert captured_states[-1]['selected_color'] is None
+    assert captured_states[-1]['colorbox_color'] is None
+
+    qtbot.mouseClick(qtctrl._label_control.new_label_button, Qt.MouseButton.LeftButton)
+    assert len(captured_states) == 4
+    assert captured_states[-1]['selected_label'] == 5
+    assert captured_states[-1]['selected_color'] is not None
+    assert captured_states[-1]['colorbox_color'] is not None
+
+
+def test_foreground_background_swap_via_layer(make_labels_controls):
+    """Test that foreground/background swap via layer API syncs with UI."""
+    layer, qtctrl = make_labels_controls(colormap=_COLOR)
+    color_box = qtctrl._label_control.colorbox
+    spinbox = qtctrl._label_control.selection_spinbox
+
+    from napari.layers.labels._labels_key_bindings import swap_selected_and_background_labels
+
+    layer.selected_label = 3
+    color_box.paintEvent(None)
+    assert color_box.color is not None
+    assert layer._selected_color is not None
+    assert spinbox.value() == 3
+
+    swap_selected_and_background_labels(layer)
+
+    assert layer.selected_label == layer.colormap.background_value
+    assert layer._selected_color is None
+    assert layer._prev_selected_label == 3
+    color_box.paintEvent(None)
+    assert color_box.color is None
+    assert spinbox.value() == layer.colormap.background_value
+
+    swap_selected_and_background_labels(layer)
+
+    assert layer.selected_label == 3
+    assert layer._selected_color is not None
+    assert layer._prev_selected_label is None
+    color_box.paintEvent(None)
+    assert color_box.color is not None
+    assert spinbox.value() == 3
