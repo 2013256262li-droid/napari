@@ -29,6 +29,9 @@ from napari.layers.base._base_mouse_bindings import (
 )
 from napari.layers.image._image_utils import guess_multiscale
 from napari.layers.labels._labels_constants import (
+    BRUSH_SIZE_STEP,
+    MAX_BRUSH_SIZE,
+    MIN_BRUSH_SIZE,
     IsoCategoricalGradientMode,
     LabelColorMode,
     LabelsRendering,
@@ -531,7 +534,10 @@ class Labels(ScalarFieldBase):
 
     @brush_size.setter
     def brush_size(self, brush_size):
-        self._brush_size = int(brush_size)
+        bounded_size = int(np.clip(brush_size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE))
+        if bounded_size == self._brush_size:
+            return
+        self._brush_size = bounded_size
         self.cursor_size = self._calculate_cursor_size()
         self.events.brush_size()
 

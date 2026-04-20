@@ -192,3 +192,148 @@ def test_brush_size_constants():
     assert MIN_BRUSH_SIZE == 1
     assert MAX_BRUSH_SIZE == 100
     assert BRUSH_SIZE_STEP == 1
+
+
+def test_brush_size_setter_bounds():
+    """Test that brush_size setter enforces bounds for all paths."""
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    labels.brush_size = 50
+    assert labels.brush_size == 50
+
+    labels.brush_size = 0
+    assert labels.brush_size == MIN_BRUSH_SIZE
+
+    labels.brush_size = -100
+    assert labels.brush_size == MIN_BRUSH_SIZE
+
+    labels.brush_size = MAX_BRUSH_SIZE + 1
+    assert labels.brush_size == MAX_BRUSH_SIZE
+
+    labels.brush_size = 9999
+    assert labels.brush_size == MAX_BRUSH_SIZE
+
+
+def test_brush_size_setter_no_op_when_same():
+    """Test that brush_size setter does nothing when value is same after clamping."""
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    event_count = [0]
+
+    def count_event():
+        event_count[0] += 1
+
+    labels.events.brush_size.connect(count_event)
+
+    labels.brush_size = 50
+    assert event_count[0] == 1
+
+    labels.brush_size = 50
+    assert event_count[0] == 1
+
+    labels.brush_size = 0
+    assert labels.brush_size == MIN_BRUSH_SIZE
+    assert event_count[0] == 2
+
+    labels.brush_size = -1
+    assert labels.brush_size == MIN_BRUSH_SIZE
+    assert event_count[0] == 2
+
+
+def test_foreground_background_color_sync(labels_data_4d):
+    """Test that foreground/background label and color preview stay in sync."""
+    labels = Labels(labels_data_4d)
+
+    labels.selected_label = 2
+    foreground_color = labels._selected_color
+    assert foreground_color is not None
+    assert labels._prev_selected_label is None
+
+    labels.selected_label = labels.colormap.background_value
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 2
+
+    swap_selected_and_background_labels(labels)
+    assert labels.selected_label == 2
+    assert labels._selected_color == foreground_color
+    assert labels._prev_selected_label is None
+
+    go_to_background_label(labels)
+    assert labels.selected_label == labels.colormap.background_value
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 2
+
+    swap_selected_and_background_labels(labels)
+    assert labels.selected_label == 2
+    assert labels._selected_color == foreground_color
+
+
+def test_new_label_triggers_color_update(labels_data_4d):
+    """Test that new_label triggers proper color update and event."""
+    labels = Labels(labels_data_4d)
+
+    event_count = [0]
+    captured_label = [None]
+    captured_color = [None]
+
+    def on_selected_label_change():
+        event_count[0] += 1
+        captured_label[0] = labels.selected_label
+        captured_color[0] = labels._selected_color
+
+    labels.events.selected_label.connect(on_selected_label_change)
+
+    labels.selected_label = 1
+    assert event_count[0] == 1
+    assert captured_label[0] == 1
+    assert captured_color[0] is not None
+
+    new_label(labels)
+    assert event_count[0] == 2
+    assert captured_label[0] == 4
+    assert captured_color[0] is not None
+    assert captured_color[0] != labels.get_color(1)
+
+
+def test_go_to_background_triggers_color_update(labels_data_4d):
+    """Test that go_to_background_label triggers proper color update."""
+    labels = Labels(labels_data_4d)
+
+    event_count = [0]
+
+    def on_selected_label_change():
+        event_count[0] += 1
+
+    labels.events.selected_label.connect(on_selected_label_change)
+
+    labels.selected_label = 3
+    assert event_count[0] == 1
+    assert labels._selected_color is not None
+
+    go_to_background_label(labels)
+    assert event_count[0] == 2
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 3
+
+    go_to_background_label(labels)
+    assert event_count[0] == 2
+
+
+def test_all_brush_size_paths_consistent():
+    """Test that all brush_size modification paths are consistent."""
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    labels.brush_size = 50
+    assert labels.brush_size == 50
+
+    labels.brush_size = MIN_BRUSH_SIZE - 10
+    assert labels.brush_size == MIN_BRUSH_SIZE
+
+    labels.brush_size = MAX_BRUSH_SIZE + 10
+    assert labels.brush_size == MAX_BRUSH_SIZE
+
+    labels.brush_size = 5.7
+    assert labels.brush_size == 5
+
+    labels.brush_size = 5.9
+    assert labels.brush_size == 5
