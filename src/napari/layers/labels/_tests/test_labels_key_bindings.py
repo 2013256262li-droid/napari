@@ -337,3 +337,210 @@ def test_all_brush_size_paths_consistent():
 
     labels.brush_size = 5.9
     assert labels.brush_size == 5
+
+
+def test_brush_size_keyboard_shortcuts_consistency(monkeypatch):
+    """Test that keyboard shortcuts for brush size have consistent boundary behavior."""
+    show_info_mock = Mock()
+    monkeypatch.setattr(
+        _labels_key_bindings, 'show_info', show_info_mock
+    )
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    labels.brush_size = 10
+    decrease_brush_size(labels)
+    assert labels.brush_size == 9
+    show_info_mock.assert_not_called()
+
+    increase_brush_size(labels)
+    assert labels.brush_size == 10
+    show_info_mock.assert_not_called()
+
+    labels.brush_size = MIN_BRUSH_SIZE
+    decrease_brush_size(labels)
+    assert labels.brush_size == MIN_BRUSH_SIZE
+    show_info_mock.assert_called_once()
+    assert 'minimum' in show_info_mock.call_args_list[0][0][0]
+    show_info_mock.reset_mock()
+
+    labels.brush_size = MAX_BRUSH_SIZE
+    increase_brush_size(labels)
+    assert labels.brush_size == MAX_BRUSH_SIZE
+    show_info_mock.assert_called_once()
+    assert 'maximum' in show_info_mock.call_args_list[0][0][0]
+
+
+def test_label_selection_shortcuts_consistency(monkeypatch):
+    """Test that label selection shortcuts have consistent behavior with color updates."""
+    show_warning_mock = Mock()
+    monkeypatch.setattr(
+        _labels_key_bindings, 'show_warning', show_warning_mock
+    )
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    event_count = [0]
+    def count_event():
+        event_count[0] += 1
+    labels.events.selected_label.connect(count_event)
+
+    labels.selected_label = 5
+    color_5 = labels._selected_color
+    assert event_count[0] == 1
+    assert color_5 is not None
+
+    decrease_label_id(labels)
+    assert labels.selected_label == 4
+    assert event_count[0] == 2
+    assert labels._selected_color is not None
+    assert labels._selected_color != color_5
+
+    increase_label_id(labels)
+    assert labels.selected_label == 5
+    assert event_count[0] == 3
+    assert labels._selected_color == color_5
+
+
+def test_all_label_modification_paths_trigger_events(labels_data_4d):
+    """Test that all label modification paths trigger selected_label events and color updates."""
+    labels = Labels(labels_data_4d)
+
+    event_count = [0]
+    captured_states = []
+
+    def on_selected_label_change():
+        event_count[0] += 1
+        captured_states.append({
+            'selected_label': labels.selected_label,
+            'selected_color': labels._selected_color,
+            'prev_selected_label': labels._prev_selected_label,
+        })
+
+    labels.events.selected_label.connect(on_selected_label_change)
+
+    labels.selected_label = 2
+    assert event_count[0] == 1
+    assert captured_states[-1]['selected_label'] == 2
+    assert captured_states[-1]['selected_color'] is not None
+    assert captured_states[-1]['prev_selected_label'] is None
+
+    swap_selected_and_background_labels(labels)
+    assert event_count[0] == 2
+    assert captured_states[-1]['selected_label'] == labels.colormap.background_value
+    assert captured_states[-1]['selected_color'] is None
+    assert captured_states[-1]['prev_selected_label'] == 2
+
+    swap_selected_and_background_labels(labels)
+    assert event_count[0] == 3
+    assert captured_states[-1]['selected_label'] == 2
+    assert captured_states[-1]['selected_color'] is not None
+    assert captured_states[-1]['prev_selected_label'] is None
+
+    go_to_background_label(labels)
+    assert event_count[0] == 4
+    assert captured_states[-1]['selected_label'] == labels.colormap.background_value
+    assert captured_states[-1]['selected_color'] is None
+    assert captured_states[-1]['prev_selected_label'] == 2
+
+    new_label(labels)
+    assert event_count[0] == 5
+    assert captured_states[-1]['selected_label'] == 4
+    assert captured_states[-1]['selected_color'] is not None
+    assert captured_states[-1]['prev_selected_label'] is None
+
+
+def test_background_label_color_behavior(labels_data_4d):
+    """Test that background label (0) has consistent color behavior across all operations."""
+    labels = Labels(labels_data_4d)
+
+    labels.selected_label = 3
+    assert labels._selected_color is not None
+    assert labels._prev_selected_label is None
+
+    labels.selected_label = labels.colormap.background_value
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 3
+
+    go_to_background_label(labels)
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 3
+
+    swap_selected_and_background_labels(labels)
+    assert labels._selected_color is not None
+    assert labels.selected_label == 3
+    assert labels._prev_selected_label is None
+
+    swap_selected_and_background_labels(labels)
+    assert labels._selected_color is None
+    assert labels._prev_selected_label == 3
+
+
+def test_brush_size_boundary_messages_consistent(monkeypatch):
+    """Test that all brush size boundary messages are consistent across paths."""
+    show_info_mock = Mock()
+    monkeypatch.setattr(
+        _labels_key_bindings, 'show_info', show_info_mock
+    )
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    labels.brush_size = MIN_BRUSH_SIZE
+    decrease_brush_size(labels)
+    min_message = show_info_mock.call_args_list[0][0][0]
+    assert 'minimum' in min_message
+    assert str(MIN_BRUSH_SIZE) in min_message
+    show_info_mock.reset_mock()
+
+    labels.brush_size = MAX_BRUSH_SIZE
+    increase_brush_size(labels)
+    max_message = show_info_mock.call_args_list[0][0][0]
+    assert 'maximum' in max_message
+    assert str(MAX_BRUSH_SIZE) in max_message
+
+
+def test_selected_label_setter_idempotent():
+    """Test that setting selected_label to same value does not trigger events."""
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    event_count = [0]
+    def count_event():
+        event_count[0] += 1
+    labels.events.selected_label.connect(count_event)
+
+    labels.selected_label = 5
+    assert event_count[0] == 1
+
+    labels.selected_label = 5
+    assert event_count[0] == 1
+
+    labels.selected_label = labels.colormap.background_value
+    assert event_count[0] == 2
+
+    labels.selected_label = labels.colormap.background_value
+    assert event_count[0] == 2
+
+
+def test_brush_size_setter_idempotent():
+    """Test that setting brush_size to same value (after clamping) does not trigger events."""
+    labels = Labels(np.zeros((10, 10), dtype=np.uint8))
+
+    event_count = [0]
+    def count_event():
+        event_count[0] += 1
+    labels.events.brush_size.connect(count_event)
+
+    labels.brush_size = 50
+    assert event_count[0] == 1
+
+    labels.brush_size = 50
+    assert event_count[0] == 1
+
+    labels.brush_size = MIN_BRUSH_SIZE
+    assert event_count[0] == 2
+
+    labels.brush_size = MIN_BRUSH_SIZE - 10
+    assert event_count[0] == 2
+
+    labels.brush_size = MAX_BRUSH_SIZE
+    assert event_count[0] == 3
+
+    labels.brush_size = MAX_BRUSH_SIZE + 10
+    assert event_count[0] == 3
