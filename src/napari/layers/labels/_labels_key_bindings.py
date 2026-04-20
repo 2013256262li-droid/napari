@@ -4,7 +4,12 @@ from typing import TypeVar, cast
 import numpy as np
 from app_model.types import KeyCode, KeyMod
 
-from napari.layers.labels._labels_constants import Mode
+from napari.layers.labels._labels_constants import (
+    BRUSH_SIZE_STEP,
+    MAX_BRUSH_SIZE,
+    MIN_BRUSH_SIZE,
+    Mode,
+)
 from napari.layers.labels.labels import Labels, WrongSelectedLabelError
 from napari.layers.utils.layer_utils import (
     register_layer_action,
@@ -13,7 +18,6 @@ from napari.layers.utils.layer_utils import (
 from napari.utils.notifications import show_info, show_warning
 from napari.utils.translations import trans
 
-MIN_BRUSH_SIZE = 1
 CONVERT_TEXT = 'You can convert the layer dtype in the right-click contextual menu of the layer list.'
 
 
@@ -117,6 +121,22 @@ def swap_selected_and_background_labels(layer: Labels) -> None:
 
 
 @register_label_action(
+    trans._('Set the selected label to the background label (0)'),
+)
+def go_to_background_label(layer: Labels) -> None:
+    """Set the selected label to the background label."""
+    if layer.selected_label != layer.colormap.background_value:
+        layer.selected_label = layer.colormap.background_value
+    else:
+        show_info(
+            trans._(
+                'Already at background label ({background_value}).',
+                background_value=layer.colormap.background_value,
+            )
+        )
+
+
+@register_label_action(
     trans._('Decrease the currently selected label by one'),
 )
 def decrease_label_id(layer: Labels) -> None:
@@ -142,11 +162,15 @@ def increase_label_id(layer: Labels) -> None:
 )
 def decrease_brush_size(layer: Labels) -> None:
     """Decrease the brush size"""
-    if (
-        layer.brush_size > MIN_BRUSH_SIZE
-    ):  # here we should probably add a non-hard-coded
-        # reference to the limit values of brush size?
-        layer.brush_size -= 1
+    if layer.brush_size > MIN_BRUSH_SIZE:
+        layer.brush_size = max(layer.brush_size - BRUSH_SIZE_STEP, MIN_BRUSH_SIZE)
+    else:
+        show_info(
+            trans._(
+                'Brush size is already at minimum ({min_size}).',
+                min_size=MIN_BRUSH_SIZE,
+            )
+        )
 
 
 @register_label_action(
@@ -155,7 +179,15 @@ def decrease_brush_size(layer: Labels) -> None:
 )
 def increase_brush_size(layer: Labels) -> None:
     """Increase the brush size"""
-    layer.brush_size += 1
+    if layer.brush_size < MAX_BRUSH_SIZE:
+        layer.brush_size = min(layer.brush_size + BRUSH_SIZE_STEP, MAX_BRUSH_SIZE)
+    else:
+        show_info(
+            trans._(
+                'Brush size is already at maximum ({max_size}).',
+                max_size=MAX_BRUSH_SIZE,
+            )
+        )
 
 
 @register_layer_attr_action(

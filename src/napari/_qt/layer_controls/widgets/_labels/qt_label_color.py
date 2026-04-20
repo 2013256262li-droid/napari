@@ -12,7 +12,12 @@ from napari._qt.layer_controls.widgets.qt_widget_controls_base import (
     QtWrappedLabel,
 )
 from napari._qt.utils import attr_to_settr, qt_signals_blocked
+from napari._qt.widgets.qt_mode_buttons import QtModePushButton
 from napari.layers import Labels
+from napari.layers.labels._labels_key_bindings import (
+    go_to_background_label,
+    new_label,
+)
 from napari.layers.labels._labels_utils import get_dtype
 from napari.utils._dtype import get_dtype_limits
 from napari.utils.events import disconnect_events
@@ -124,14 +129,16 @@ class QtLabelControl(QtWidgetControlsBase):
     selection_spinbox : superqt.QLargeIntSpinBox
         Widget to select a specific label by its index.
         N.B. cannot represent labels > 2**53.
+    new_label_button : QtModePushButton
+        Button to create a new unused label.
+    go_to_background_button : QtModePushButton
+        Button to quickly go to background label (0).
     """
 
     def __init__(self, parent: QWidget, layer: Labels) -> None:
         super().__init__(parent, layer)
-        # Setup layer
         self._layer.events.data.connect(self._on_data_change)
 
-        # Setup widgets
         self.selection_spinbox = QLargeIntSpinBox()
         dtype_lims = get_dtype_limits(get_dtype(layer))
         self.selection_spinbox.setRange(*dtype_lims)
@@ -148,6 +155,20 @@ class QtLabelControl(QtWidgetControlsBase):
             )
         )
 
+        self.new_label_button = QtModePushButton(
+            layer,
+            'new_label',
+            slot=lambda: new_label(layer),
+            tooltip=trans._('New label (M)'),
+        )
+
+        self.go_to_background_button = QtModePushButton(
+            layer,
+            'background_label',
+            slot=lambda: go_to_background_label(layer),
+            tooltip=trans._('Go to background label (0)'),
+        )
+
         self.label_color_label = QtWrappedLabel(trans._('label:'))
         self.label_color = QWidget()
         self.label_color.setProperty('emphasized', True)
@@ -156,6 +177,8 @@ class QtLabelControl(QtWidgetControlsBase):
         self.colorbox = QtColorBox(layer)
         color_layout.addWidget(self.colorbox)
         color_layout.addWidget(self.selection_spinbox)
+        color_layout.addWidget(self.new_label_button)
+        color_layout.addWidget(self.go_to_background_button)
         self.label_color.setLayout(color_layout)
 
     def change_selection(self, value: int) -> None:

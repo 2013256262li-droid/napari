@@ -98,3 +98,8 @@ class IsoCategoricalGradientMode(StringEnum):
 
     FAST = auto()
     SMOOTH = auto()
+
+
+MIN_BRUSH_SIZE = 1
+MAX_BRUSH_SIZE = 100
+BRUSH_SIZE_STEP = 1
